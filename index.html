@@ -73,6 +73,14 @@ h1{font-size:26px;font-weight:700;letter-spacing:-.02em;margin:0}
 .acts{display:flex;flex-wrap:wrap;gap:6px}
 .act{font:inherit;font-size:13px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;padding:6px 11px;cursor:pointer}
 .act[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.rate{display:flex;align-items:center;gap:2px;flex-wrap:wrap;margin-top:6px}
+.rate .note{margin-right:6px}
+.star{font:inherit;font-size:24px;line-height:1;background:none;border:0;padding:4px;cursor:pointer;color:var(--line);min-width:36px;min-height:36px}
+.star.on{color:var(--warn)}
+.whys{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.why{font:inherit;font-size:12.5px;border:1px dashed currentColor;background:transparent;color:var(--bad);border-radius:999px;padding:5px 11px;cursor:pointer}
+.why[aria-pressed="true"]{border-style:solid;font-weight:600;background:rgba(176,71,58,.12)}
+.sync{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 .act.neg[aria-pressed="true"]{border-color:var(--bad);color:var(--bad);background:transparent}
 .act:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 details.notes summary{cursor:pointer;font-size:13px;color:var(--muted)}
@@ -114,7 +122,11 @@ details.notes textarea{margin-top:6px;width:100%;min-height:70px;font:inherit;fo
         <span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="refresh" type="button">Refresh</button><button class="btn primary" id="dl" type="button">Download spreadsheet</button></span>
         <span class="small" id="boardLink"></span>
       </div>
-      <p class="small" style="margin:0">Save, Applied and notes you mark here stay on this phone and go into the spreadsheet. Marks you make on the full board show up here after the next morning scan.</p>
+      <div class="sync" id="sync">
+        <button class="btn primary" id="sendBtn" type="button">Send my marks to the board</button>
+        <span class="small" id="syncMsg"></span>
+      </div>
+      <p class="small" style="margin:0">Marks, stars and notes you make here are kept on this phone until you send them. The morning scan learns only from what is on the board, so tap Send after a sorting session, then paste on the board under "Import from phone". Marks made on the board show up here after the next scan.</p>
       <button class="btn" id="forget" type="button" style="align-self:flex-start">Forget passphrase on this phone</button>
     </div>
   </section>
@@ -158,8 +170,13 @@ const TKEY = "nextrole.track";
 const MINE = [
   {k:"saved", label:"Save", name:"Saved"}, {k:"applied", label:"Applied", name:"Applied"},
   {k:"interviewing", label:"Interviewing", name:"Interviewing"}, {k:"offer", label:"Offer", name:"Offer"},
-  {k:"passed", label:"Pass", name:"Passed", neg:true}, {k:"rejected", label:"Rejected", name:"Rejected", neg:true}
+  {k:"passed", label:"Dismiss", name:"Dismissed", neg:true}, {k:"rejected", label:"Rejected", name:"Rejected", neg:true}
 ];
+const REASONS = [
+  {k:"location", label:"Wrong place"}, {k:"lane", label:"Wrong kind of work"}, {k:"pay", label:"Pay too low"},
+  {k:"level-low", label:"Too junior"}, {k:"level-high", label:"Too senior"}, {k:"company", label:"Not this company"}, {k:"other", label:"Other"}
+];
+const REASON_NAME = Object.fromEntries(REASONS.map((r) => [r.k, r.label]));
 const MINE_NAME = Object.fromEntries(MINE.map((m) => [m.k, m.name]));
 const loadTrack = () => { try { return JSON.parse(localStorage.getItem(TKEY) || "{}") || {}; } catch { return {}; } };
 let track = loadTrack();
@@ -173,7 +190,9 @@ function mine(j){
     s: "s" in t ? t.s : (j.myStatus || ""),
     d: "d" in t ? t.d : (j.myStatusDate || ""),
     a: "a" in t ? t.a : (j.appliedOn || ""),
-    n: "n" in t ? t.n : (j.myNotes || "")
+    n: "n" in t ? t.n : (j.myNotes || ""),
+    r: "r" in t ? t.r : (j.myRating || 0),
+    y: "y" in t ? t.y : (j.myReason || "")
   };
 }
 const VIEWS = [
@@ -182,7 +201,7 @@ const VIEWS = [
   {k:"applied", label:"Applied", test:(j,m) => m.s === "applied"},
   {k:"interviewing", label:"Interviewing", test:(j,m) => m.s === "interviewing"},
   {k:"offer", label:"Offer", test:(j,m) => m.s === "offer"},
-  {k:"done", label:"Passed / rejected", test:(j,m) => m.s === "passed" || m.s === "rejected"},
+  {k:"done", label:"Dismissed / rejected", test:(j,m) => m.s === "passed" || m.s === "rejected"},
   {k:"closed", label:"Closed", test:(j,m) => !m.s && j.status === "closed"},
   {k:"all", label:"All", test:() => true}
 ];
@@ -255,6 +274,8 @@ function render(){
       ${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}
       <div class="track">
         <div class="acts" role="group" aria-label="Your status for this role">${MINE.map((x) => `<button type="button" class="act ${x.neg ? "neg" : ""}" data-k="${k}" data-m="${x.k}" aria-pressed="${m.s === x.k}">${x.k === "saved" && m.s === "saved" ? "Saved" : x.label}</button>`).join("")}</div>
+        ${m.s === "passed" ? `<div class="whys" role="group" aria-label="Why you dismissed it"><span class="note">Why?</span>${REASONS.map((r) => `<button type="button" class="why" data-k="${k}" data-why="${r.k}" aria-pressed="${m.y === r.k}">${esc(r.label)}</button>`).join("")}</div>` : ""}
+        <div class="rate" role="group" aria-label="Your rating"><span class="note">Your rating</span>${[1,2,3,4,5].map((x) => `<button type="button" class="star ${m.r >= x ? "on" : ""}" data-k="${k}" data-star="${x}" aria-label="${x} star${x > 1 ? "s" : ""}" aria-pressed="${m.r === x}">\u2605</button>`).join("")}</div>
         <details class="notes" ${m.n ? "open" : ""}><summary>${m.n ? "Your notes" : "Add notes"}</summary>
           <textarea data-k="${k}" aria-label="Notes for ${esc(j.title)}" placeholder="Recruiter name, next step, dates">${esc(m.n)}</textarea></details>
       </div>
@@ -267,9 +288,45 @@ function showLock(msg){
   $("app").hidden = true; $("lock").hidden = false;
   $("lockErr").hidden = !msg; $("lockErr").textContent = msg || "";
 }
+// Phone marks the board already carries (after an import and the next scan) are dropped from this phone.
+const FIELD = {s:"myStatus", d:"myStatusDate", a:"appliedOn", n:"myNotes", r:"myRating", y:"myReason"};
+function reconcile(){
+  let changed = false;
+  for (const j of (data.jobs || [])){
+    const k = keyOf(j), t = track[k]; if (!t) continue;
+    if (Object.keys(t).every((f) => String(t[f] ?? "") === String(j[FIELD[f]] ?? (f === "r" ? 0 : "")) || (f === "r" && !t[f] && !j.myRating))){ delete track[k]; changed = true; }
+  }
+  if (changed) saveTrack();
+}
+const b64 = (u) => btoa(String.fromCharCode(...u));
+async function encryptFor(pass, obj){
+  const enc = new TextEncoder(), salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const base = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({name:"PBKDF2", salt, iterations:250000, hash:"SHA-256"}, base, {name:"AES-GCM", length:256}, false, ["encrypt"]);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM", iv}, key, enc.encode(JSON.stringify(obj))));
+  return {v:1, salt:b64(salt), iv:b64(iv), ct:b64(ct)};
+}
+$("sendBtn").addEventListener("click", async () => {
+  const msg = $("syncMsg"), pass = safeGet();
+  const marks = Object.entries(track).filter(([, t]) => Object.keys(t).length).map(([url, t]) => Object.assign({url}, t));
+  if (!marks.length){ msg.textContent = "Nothing to send: the board already has all your marks."; return; }
+  if (!pass){ msg.textContent = "Unlock the app first."; return; }
+  const code = "NRSYNC1." + btoa(JSON.stringify(await encryptFor(pass, {marks, sent: today()})));
+  let copied = false;
+  try { await navigator.clipboard.writeText(code); copied = true; } catch {}
+  if (copied){
+    msg.textContent = `Copied ${marks.length} mark${marks.length === 1 ? "" : "s"}. Opening the board: tap "Import from phone" and paste.`;
+    if (data && data.boardUrl) window.open(data.boardUrl, "_blank", "noopener");
+  } else {
+    msg.textContent = "Your browser blocked copying. Long-press the box below, copy it, then paste it on the board under Import from phone.";
+    let box = $("syncBox"); if (!box){ box = document.createElement("textarea"); box.id = "syncBox"; box.readOnly = true; box.style.cssText = "width:100%;min-height:80px;margin-top:6px"; $("sync").appendChild(box); }
+    box.value = code; box.select();
+  }
+});
 async function start(pass){
   try {
     data = await load(pass);
+    reconcile();
     safeSet(pass);
     $("lock").hidden = true; $("app").hidden = false;
     render();
@@ -285,12 +342,21 @@ document.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click",
 $("views").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; show = b.dataset.v; render(); });
 $("sorts").addEventListener("click", (e) => { const b = e.target.closest("[data-s]"); if (!b) return; sortBy = b.dataset.s; try { localStorage.setItem(SKEY, sortBy); } catch {} render(); });
 $("list").addEventListener("click", (e) => {
+  const s = e.target.closest(".star, .why");
+  if (s && data){
+    const j = (data.jobs || []).find((x) => keyOf(x) === s.dataset.k); if (!j) return;
+    const cur = mine(j), t = Object.assign({}, track[s.dataset.k] || {});
+    if (s.dataset.star) t.r = cur.r === +s.dataset.star ? 0 : +s.dataset.star;
+    else t.y = cur.y === s.dataset.why ? "" : s.dataset.why;
+    track[s.dataset.k] = t; saveTrack(); render(); return;
+  }
   const b = e.target.closest(".act[data-m]"); if (!b || !data) return;
   const j = (data.jobs || []).find((x) => keyOf(x) === b.dataset.k); if (!j) return;
   const cur = mine(j), next = cur.s === b.dataset.m ? "" : b.dataset.m;
   const t = Object.assign({}, track[b.dataset.k] || {});
   t.s = next; t.d = next ? today() : "";
   if (next === "applied" && !cur.a) t.a = today();
+  if (next !== "passed" && cur.y) t.y = "";
   track[b.dataset.k] = t; saveTrack(); render();
 });
 $("list").addEventListener("change", (e) => {
@@ -299,7 +365,8 @@ $("list").addEventListener("change", (e) => {
 });
 const BUCKET_NAME = BUCKET;
 const COLS = [
-  ["Your status", (j,m) => MINE_NAME[m.s] || ""], ["Status date", (j,m) => m.d], ["Applied on", (j,m) => m.a], ["Your notes", (j,m) => m.n],
+  ["Your status", (j,m) => MINE_NAME[m.s] || ""], ["Status date", (j,m) => m.d], ["Applied on", (j,m) => m.a],
+  ["Your rating", (j,m) => m.r || ""], ["Dismiss reason", (j,m) => REASON_NAME[m.y] || ""], ["Your notes", (j,m) => m.n],
   ["Title", (j) => j.title], ["Employer", (j) => j.employer], ["Location", (j) => j.location], ["Where", (j) => BUCKET_NAME[j.locationBucket] || j.locationBucket || ""],
   ["Lane", (j) => j.lane || ""], ["Seniority", (j) => j.seniority], ["Match", (j) => j.match], ["Pay", (j) => j.pay], ["Resume to send", (j) => j.resumeVariant || ""],
   ["Posting status", (j) => j.status], ["Closes", (j) => j.closingISO || ""], ["Found", (j) => j.firstSeen], ["Last checked", (j) => j.lastVerified],
