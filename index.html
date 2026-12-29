@@ -51,6 +51,18 @@ h1{font-size:26px;font-weight:700;letter-spacing:-.02em;margin:0}
 .emp{color:var(--muted);font-size:13.5px;margin-top:2px}
 .pill{flex:none;font-size:11.5px;font-weight:600;border-radius:999px;padding:3px 9px;white-space:nowrap}
 .p-strong{background:var(--good-soft);color:var(--good)} .p-possible{background:var(--warn-soft);color:var(--warn)} .p-stretch{background:var(--stretch-soft);color:var(--stretch)}
+.side{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.score{font-family:var(--mono);font-size:22px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.score small{font-size:12px;font-weight:500;color:var(--muted)}
+.sc-hi{color:var(--good)} .sc-mid{color:var(--warn)} .sc-lo{color:var(--muted)}
+.basis{margin:0}
+.check{margin:0;font-size:13.5px;border-radius:8px;padding:8px 10px;background:var(--warn-soft);color:var(--ink)}
+.check.no{background:transparent;border:1px solid var(--bad)}
+.check.no b{color:var(--bad)}
+details.gaps summary,details.how summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--accent);padding:6px 0}
+.gap{margin:6px 0 10px;font-size:14px;overflow-wrap:anywhere}
+.gap p{margin:3px 0 0;color:var(--muted)}
+details.how p{margin:0 0 6px;font-size:13px;color:var(--muted)}
 .facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13.5px;margin:0}
 .facts dt{color:var(--muted);font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding-top:2px}
 .facts dd{margin:0;min-width:0}
@@ -117,6 +129,10 @@ details.notes textarea{margin-top:6px;width:100%;min-height:70px;font:inherit;fo
       </div>
       <div class="chips" role="group" aria-label="Filter by your status" id="views"></div>
       <div class="chips" role="group" aria-label="Sort the roles" id="sorts"></div>
+      <details class="how"><summary>What the scores mean</summary>
+        <p>Each score is Claude's estimate out of 5 of how well a role suits you. No employer has seen it.</p>
+        <p>4.0 and up is worth applying to. 3.0 to 3.9 needs a reason of your own. Below 3.0, skip it. The full board explains what goes into it.</p>
+      </details>
       <div class="list" id="list"></div>
       <div class="bar">
         <span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="refresh" type="button">Refresh</button><button class="btn primary" id="dl" type="button">Download spreadsheet</button></span>
@@ -138,9 +154,10 @@ const INTL = new Set(["panama","guatemala","shenzhen","canada","intl-other"]);
 const BUCKET = {nwa:"NW Arkansas",remote:"Remote (US)","us-relocate":"US, relocate",panama:"Panama",guatemala:"Guatemala",shenzhen:"Shenzhen",canada:"Canada","intl-other":"Abroad"};
 const MR = {"Strong match":0,"Possible match":1,"Probably a stretch":2};
 const BR = {panama:0,shenzhen:0,guatemala:0,canada:1,"intl-other":2,"us-relocate":3,remote:4,nwa:5};
-let data = null, place = "all", show = "new", sortBy = "match";
-// Sort orders offered above the list; "match" is the scan's own ranking and stays the default.
+let data = null, place = "all", show = "new", sortBy = "score";
+// Sort orders offered above the list. Highest score is the default, as on the full board; a sort picked before on this phone is kept.
 const SORTS = [
+  {k:"score", label:"Highest score"},
   {k:"match", label:"Best match"},
   {k:"new", label:"Newest found"},
   {k:"old", label:"Oldest found"},
@@ -159,7 +176,10 @@ const oldestBy = (f) => (a,b) => {
   if (!y) return -1;
   return x.localeCompare(y) || byMatch(a,b);
 };
+// Unscored roles sit last; equal scores fall back to the ranking.
+const byScore = (a,b) => (+b.score || 0) - (+a.score || 0) || byMatch(a,b);
 function comparator(){
+  if (sortBy === "score") return byScore;
   if (sortBy === "new") return newestBy("firstSeen");
   if (sortBy === "old") return oldestBy("firstSeen");
   if (sortBy === "checked") return newestBy("lastVerified");
@@ -238,6 +258,25 @@ function placeOk(j){
 }
 const soon = (j) => { if (!j.closingISO) return false; const d = (new Date(j.closingISO + "T23:59:00") - new Date()) / 864e5; return d >= 0 && d <= 5; };
 
+// Score, reason, check-first line and gaps, as the board's scan wrote them.
+const arr = (a) => Array.isArray(a) ? a : [];
+const openGaps = new Set();
+const band = (s) => s >= 4 ? "sc-hi" : s >= 3 ? "sc-mid" : "sc-lo";
+const bandText = (s) => s >= 4 ? "Worth applying" : s >= 3 ? "Needs a reason" : "Skip";
+function scoreMark(j, m){
+  const s = +j.score || 0;
+  if (s) return `<span class="score ${band(s)}" role="img" aria-label="Score ${s.toFixed(1)} out of 5">${s.toFixed(1)}<small>/5</small></span>`;
+  return j.status !== "closed" && m.s !== "passed" ? `<span class="note">Not scored yet</span>` : "";
+}
+function scoreBlock(j){
+  const s = +j.score || 0; if (!s) return "";
+  const g = arr(j.gaps), k = keyOf(j);
+  return `<p class="fit"><b>${bandText(s)}.</b> ${esc(j.scoreWhy)}</p>
+      <p class="note basis">${j.scoreBasis === "posting" ? "Scored from the full posting." : "Scored from the scan's notes, so read the posting first."}</p>
+      ${j.checkFirst ? `<p class="check ${j.blocked ? "no" : ""}"><b>${j.blocked ? "Stop:" : "Check first:"}</b> ${esc(j.checkFirst)}</p>` : ""}
+      ${g.length ? `<details class="gaps" data-gaps="${esc(k)}" ${openGaps.has(k) ? "open" : ""}><summary>Gaps and how to answer them (${g.length})</summary>${g.map((x) => `<div class="gap"><b>${esc(x.gap)}</b> <span class="note">(${esc(x.kind)})</span><p>${esc(x.answer)}</p></div>`).join("")}</details>` : ""}`;
+}
+
 function render(){
   const jobs = data.jobs || [];
   $("stamp").textContent = data.lastRun ? "Scan " + fmt(data.lastRun) : "";
@@ -264,7 +303,8 @@ function render(){
       <div class="top"><div style="min-width:0">
         <h2><a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a></h2>
         <div class="emp">${esc(j.employer)}${j.seniority ? " · " + esc(j.seniority) : ""}</div>
-      </div>${j.match ? `<span class="pill ${pc}">${esc(j.match)}</span>` : ""}</div>
+      </div><div class="side">${scoreMark(j, m)}${j.match ? `<span class="pill ${pc}">${esc(j.match)}</span>` : ""}</div></div>
+      ${scoreBlock(j)}
       <dl class="facts">
         <dt>Where</dt><dd>${esc(j.location)}${j.locationBucket ? ` <span class="note">(${esc(BUCKET[j.locationBucket] || j.locationBucket)})</span>` : ""}</dd>
         <dt>Move</dt><dd>${esc(j.move)}</dd>
@@ -359,6 +399,11 @@ $("list").addEventListener("click", (e) => {
   if (next !== "passed" && cur.y) t.y = "";
   track[b.dataset.k] = t; saveTrack(); render();
 });
+// Keep opened gaps open when a tap redraws the list.
+$("list").addEventListener("toggle", (e) => {
+  const d = e.target; if (!d.matches || !d.matches("details[data-gaps]")) return;
+  d.open ? openGaps.add(d.dataset.gaps) : openGaps.delete(d.dataset.gaps);
+}, true);
 $("list").addEventListener("change", (e) => {
   const t = e.target; if (!t.matches("textarea[data-k]")) return;
   const o = Object.assign({}, track[t.dataset.k] || {}); o.n = t.value.trim(); track[t.dataset.k] = o; saveTrack();
@@ -368,7 +413,10 @@ const COLS = [
   ["Your status", (j,m) => MINE_NAME[m.s] || ""], ["Status date", (j,m) => m.d], ["Applied on", (j,m) => m.a],
   ["Your rating", (j,m) => m.r || ""], ["Dismiss reason", (j,m) => REASON_NAME[m.y] || ""], ["Your notes", (j,m) => m.n],
   ["Title", (j) => j.title], ["Employer", (j) => j.employer], ["Location", (j) => j.location], ["Where", (j) => BUCKET_NAME[j.locationBucket] || j.locationBucket || ""],
-  ["Lane", (j) => j.lane || ""], ["Seniority", (j) => j.seniority], ["Match", (j) => j.match], ["Pay", (j) => j.pay], ["Resume to send", (j) => j.resumeVariant || ""],
+  ["Lane", (j) => j.lane || ""], ["Seniority", (j) => j.seniority], ["Match", (j) => j.match],
+  ["Score out of 5 (estimate)", (j) => j.score || ""], ["Score based on", (j) => j.scoreBasis || ""], ["Why this score", (j) => j.scoreWhy || ""],
+  ["Check first", (j) => j.checkFirst || ""], ["Gaps", (j) => arr(j.gaps).map((g) => g.gap).join("; ")],
+  ["Pay", (j) => j.pay], ["Resume to send", (j) => j.resumeVariant || ""],
   ["Posting status", (j) => j.status], ["Closes", (j) => j.closingISO || ""], ["Found", (j) => j.firstSeen], ["Last checked", (j) => j.lastVerified],
   ["Req ID", (j) => j.reqId || ""], ["Posting URL", (j) => j.url], ["Move", (j) => j.move], ["Pay note", (j) => j.payNote], ["Why it fits", (j) => j.fit],
   ["Keywords", (j) => Array.isArray(j.keywords) ? j.keywords.join("; ") : ""]
